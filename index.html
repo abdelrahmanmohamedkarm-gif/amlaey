@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>عملائي</title>
+<style>
+  * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+  body { margin: 0; background: #f2f5f4; color: #17201d; display: grid;
+         place-items: center; min-height: 100vh; padding: 16px; }
+  .card { background: #fff; width: 100%; max-width: 360px; padding: 28px 22px;
+          border-radius: 16px; box-shadow: 0 6px 24px #0000001a; }
+  h1 { text-align: center; margin: 0 0 20px; color: #0b6e4f; }
+  label { display: block; margin: 14px 0 6px; }
+  input { width: 100%; padding: 12px; font-size: 16px; direction: ltr;
+          border: 1px solid #c7d0cc; border-radius: 10px; }
+  button { width: 100%; padding: 13px; font-size: 16px; margin-top: 18px;
+           border: 0; border-radius: 10px; background: #0b6e4f; color: #fff; }
+  button:disabled { opacity: .6; }
+  .show { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+  .show input { width: auto; }
+  [hidden] { display: none !important; }
+  #msg { text-align: center; min-height: 20px; color: #b3261e; }
+</style>
+</head>
+<body>
+
+<form class="card" id="loginForm">
+  <h1>عملائي 📋</h1>
+  <label for="email">الإيميل</label>
+  <input id="email" type="email" autocomplete="username" required>
+  <label for="password">الباسورد</label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <label class="show"><input id="showPass" type="checkbox"> 👁 إظهار الباسورد</label>
+  <button id="loginBtn">دخول</button>
+  <p id="msg" role="status"></p>
+</form>
+
+<div class="card" id="home" hidden>
+  <h1>أهلاً بيك 👋</h1>
+  <p id="who"></p>
+  <button id="logoutBtn" type="button">خروج</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script>
+  // الربط بقاعدة البيانات
+  const db = supabase.createClient(
+    'https://onyzxmbtzhjoufwlpuxn.supabase.co',
+    'sb_publishable_O-uCU2t-FnYoc7oPrJwGRA_EUTsvUzY'
+  );
+
+  const $ = (id) => document.getElementById(id);
+
+  // عرض الشاشة المناسبة
+  async function render() {
+    const { data: { session } } = await db.auth.getSession();
+    $('loginForm').hidden = !!session;
+    $('home').hidden = !session;
+    if (!session) return;
+    const { data } = await db.from('profiles')
+      .select('is_admin').eq('id', session.user.id).single();
+    $('who').textContent = session.user.email +
+      (data && data.is_admin ? ' — المدير ✅' : ' — مستخدم');
+  }
+
+  // تسجيل الدخول
+  $('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('loginBtn').disabled = true;
+    $('msg').textContent = '';
+    const { error } = await db.auth.signInWithPassword({
+      email: $('email').value.trim(),
+      password: $('password').value
+    });
+    $('loginBtn').disabled = false;
+    if (error) {
+      $('msg').textContent = error.message === 'Invalid login credentials'
+        ? 'الإيميل أو الباسورد غلط'
+        : 'حصلت مشكلة: ' + error.message;
+      return;
+    }
+    $('password').value = '';
+    render();
+  });
+
+  $('showPass').addEventListener('change', (e) => {
+    $('password').type = e.target.checked ? 'text' : 'password';
+  });
+
+  $('logoutBtn').addEventListener('click', async () => {
+    await db.auth.signOut();
+    render();
+  });
+
+  render();
+</script>
+</body>
+</html>
