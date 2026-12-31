@@ -20,6 +20,18 @@
   .show { display: flex; align-items: center; gap: 6px; font-size: 14px; }
   .show input { width: auto; }
   [hidden] { display: none !important; }
+  .wide { max-width: 460px; }
+  select, textarea, #home input { width: 100%; padding: 12px; font-size: 16px; direction: rtl;
+    border: 1px solid #c7d0cc; border-radius: 10px; background: #fff; color: inherit; }
+  #home input[type=tel] { direction: ltr; text-align: right; }
+  .stats { background: #e7f2ee; border-radius: 10px; padding: 12px; margin-bottom: 12px; line-height: 1.8; font-size: 14px; }
+  .row { display: flex; gap: 8px; margin: 8px 0; }
+  .client { border: 1px solid #dde5e2; border-radius: 12px; padding: 12px; margin-top: 10px;
+    display: flex; justify-content: space-between; gap: 10px; line-height: 1.7; overflow-wrap: anywhere; }
+  .call { align-self: end; text-decoration: none; font-size: 24px; background: #e7f2ee;
+    border-radius: 10px; padding: 4px 12px; }
+  .plain { background: #e4e9e7; color: #17201d; }
+  .link { background: none; color: #b3261e; }
   #msg { text-align: center; min-height: 20px; color: #b3261e; }
 </style>
 </head>
@@ -36,10 +48,40 @@
   <p id="msg" role="status"></p>
 </form>
 
-<div class="card" id="home" hidden>
-  <h1>أهلاً بيك 👋</h1>
-  <p id="who"></p>
-  <button id="logoutBtn" type="button">خروج</button>
+<div class="card wide" id="home" hidden>
+  <h1>عملائي 📋</h1>
+
+  <section id="listView">
+    <div class="stats" id="stats">جاري التحميل...</div>
+    <input id="search" type="search" placeholder="🔍 ابحث بالاسم أو الرقم">
+    <div class="row">
+      <select id="statusFilter">
+        <option value="">كل الحالات</option>
+        <option>جديد</option><option>شغال</option><option>مش شغال</option>
+      </select>
+      <select id="typeFilter"><option value="">كل الأنشطة</option></select>
+    </div>
+    <div id="list"></div>
+    <button id="addBtn" type="button">➕ عميل جديد</button>
+    <button id="logoutBtn" type="button" class="link">خروج</button>
+  </section>
+
+  <form id="addForm" hidden>
+    <label for="cName">اسم صاحب القرار *</label>
+    <input id="cName" required>
+    <label for="cPhone">رقم التليفون *</label>
+    <input id="cPhone" type="tel" required>
+    <label for="cType">نوع النشاط *</label>
+    <select id="cType" required><option value="">اختار...</option></select>
+    <input id="cOther" placeholder="اكتب النشاط" hidden>
+    <label for="cAddress">عنوان النشاط</label>
+    <input id="cAddress">
+    <label for="cNotes">ملاحظات</label>
+    <textarea id="cNotes" rows="3"></textarea>
+    <p id="addMsg" role="status" style="color:#b3261e"></p>
+    <button id="saveBtn">💾 حفظ</button>
+    <button id="cancelBtn" type="button" class="plain">رجوع</button>
+  </form>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
@@ -52,17 +94,145 @@
 
   const $ = (id) => document.getElementById(id);
 
+  const TYPES = ['ماركت', 'محل موبايلات', 'كافيه', 'مطعم', 'أخرى'];
+  const ICONS = { 'جديد': '🔵', 'شغال': '🟢', 'مش شغال': '🔴' };
+  let clients = [];
+  let totals = {};
+
+  TYPES.forEach((t) => {
+    $('typeFilter').add(new Option(t, t));
+    $('cType').add(new Option(t, t));
+  });
+
+  // تحويل الأرقام العربي لإنجليزي
+  const digits = (text) => text.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+
   // عرض الشاشة المناسبة
   async function render() {
     const { data: { session } } = await db.auth.getSession();
     $('loginForm').hidden = !!session;
     $('home').hidden = !session;
-    if (!session) return;
-    const { data } = await db.from('profiles')
-      .select('is_admin').eq('id', session.user.id).single();
-    $('who').textContent = session.user.email +
-      (data && data.is_admin ? ' — المدير ✅' : ' — مستخدم');
+    if (session) loadClients();
   }
+
+  // قراءة كل الصفوف على دفعات
+  async function fetchAll(makeQuery) {
+    let rows = [];
+    for (;;) {
+      const { data, error } = await makeQuery().range(rows.length, rows.length + 999);
+      if (error) throw error;
+      rows = rows.concat(data);
+      if (data.length < 1000) return rows;
+    }
+  }
+
+  // تحميل العملاء وطلبيات الشهر
+  async function loadClients() {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+    try {
+      const [list, orders] = await Promise.all([
+        fetchAll(() => db.from('client_list').select('*').order('id', { ascending: false })),
+        fetchAll(() => db.from('orders').select('client_id, amount')
+          .gte('order_date', today.slice(0, 8) + '01').order('id'))
+      ]);
+      clients = list;
+      totals = {};
+      orders.forEach((o) => {
+        totals[o.client_id] = (totals[o.client_id] || 0) + Number(o.amount);
+      });
+      showList();
+    } catch (error) {
+      $('stats').textContent = 'مقدرتش أحمل البيانات: ' + error.message;
+    }
+  }
+
+  // رسم قائمة العملاء
+  function showList() {
+    const count = (s) => clients.filter((c) => c.status === s).length;
+    const sum = Object.values(totals).reduce((a, b) => a + b, 0);
+    $('stats').textContent = '💰 إجمالي الشهر: ' + sum.toLocaleString('en') + ' ج';
+    const line = document.createElement('div');
+    line.textContent = '🔵 جديد: ' + count('جديد') + ' | 🟢 شغال: ' + count('شغال') +
+      ' | 🔴 مش شغال: ' + count('مش شغال');
+    $('stats').append(line);
+
+    const q = digits($('search').value.trim()).toLowerCase();
+    const shown = clients.filter((c) =>
+      (c.name.toLowerCase().includes(q) || c.phone.includes(q)) &&
+      (!$('statusFilter').value || c.status === $('statusFilter').value) &&
+      (!$('typeFilter').value || c.business_type === $('typeFilter').value));
+
+    $('list').textContent = shown.length ? '' :
+      (clients.length ? 'مفيش نتيجة' : 'لسه مفيش عملاء، ضيف أول عميل 👇');
+
+    shown.forEach((c) => {
+      const card = document.createElement('div');
+      card.className = 'client';
+      const info = document.createElement('div');
+      [
+        c.name + '  ' + ICONS[c.status] + ' ' + c.status,
+        c.other_type || c.business_type,
+        'الشهر: ' + (totals[c.id] || 0).toLocaleString('en') + ' ج',
+        'آخر زيارة: ' + (c.last_visit || 'لسه')
+      ].forEach((text, i) => {
+        const el = document.createElement(i ? 'div' : 'strong');
+        el.textContent = text;
+        info.append(el);
+      });
+      const call = document.createElement('a');
+      call.className = 'call';
+      call.href = 'tel:' + c.phone;
+      call.textContent = '📞';
+      card.append(info, call);
+      $('list').append(card);
+    });
+  }
+
+  ['search', 'statusFilter', 'typeFilter'].forEach((id) =>
+    $(id).addEventListener('input', showList));
+
+  // فتح وقفل شاشة عميل جديد
+  function showForm(open) {
+    $('addForm').hidden = !open;
+    $('listView').hidden = open;
+    $('addForm').reset();
+    $('cOther').hidden = true;
+    $('addMsg').textContent = '';
+  }
+  $('addBtn').addEventListener('click', () => showForm(true));
+  $('cancelBtn').addEventListener('click', () => showForm(false));
+  $('cType').addEventListener('change', () => {
+    $('cOther').hidden = $('cType').value !== 'أخرى';
+  });
+
+  // حفظ عميل جديد
+  $('addForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('cName').value.trim();
+    const phone = digits($('cPhone').value).replace(/[^0-9+]/g, '');
+    if (!name || phone.length < 8) {
+      $('addMsg').textContent = 'اكتب الاسم ورقم تليفون صحيح';
+      return;
+    }
+    $('saveBtn').disabled = true;
+    const { error } = await db.from('clients').insert({
+      name,
+      phone,
+      business_type: $('cType').value,
+      other_type: $('cType').value === 'أخرى' ? $('cOther').value.trim() || null : null,
+      address: $('cAddress').value.trim() || null,
+      notes: $('cNotes').value.trim() || null
+    });
+    $('saveBtn').disabled = false;
+    if (error) {
+      $('addMsg').textContent = error.code === '23505'
+        ? 'الرقم ده متسجل عندك قبل كده'
+        : 'محصلش حفظ: ' + error.message;
+      return;
+    }
+    showForm(false);
+    loadClients();
+  });
 
   // تسجيل الدخول
   $('loginForm').addEventListener('submit', async (e) => {
@@ -90,6 +260,9 @@
 
   $('logoutBtn').addEventListener('click', async () => {
     await db.auth.signOut();
+    clients = [];
+    totals = {};
+    $('list').textContent = '';
     render();
   });
 
