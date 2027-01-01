@@ -161,3 +161,27 @@ $('editForm').addEventListener('submit', async (e) => {
   }).eq('id', currentId));
   if (ok) $('editForm').hidden = true;
 });
+
+// مسح العميل (للمدير بس)
+$('clientView').insertAdjacentHTML('beforeend',
+  '<button id="deleteBtn" type="button" class="link" hidden>🗑 مسح العميل</button>');
+
+$('list').addEventListener('click', async () => {
+  $('deleteBtn').hidden = true;
+  const { data: { session } } = await db.auth.getSession();
+  const { data } = await db.from('profiles')
+    .select('is_admin').eq('id', session.user.id).single();
+  $('deleteBtn').hidden = !(data && data.is_admin);
+});
+
+$('deleteBtn').addEventListener('click', async () => {
+  const c = current();
+  if (!confirm('تمسح العميل "' + c.name + '" وكل طلبياته؟ المسح ده مفيهوش رجوع.')) return;
+  const { error } = await db.from('clients').delete().eq('id', c.id);
+  if (error) {
+    $('cMsg').textContent = 'محصلش مسح: ' + error.message;
+    return;
+  }
+  $('backBtn').click();
+  loadClients();
+});
